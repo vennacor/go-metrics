@@ -17,8 +17,8 @@ type call struct {
 	value  float64
 }
 
-// Fake remembers what a test records, instead of serving it. Assertions take names without a
-// namespace and any of the metric's labels. Nil labels match every series.
+// Fake remembers what a test records, instead of serving or sending it. Assertions take names
+// without a namespace and any of the metric's labels. Nil labels match every series.
 type Fake struct {
 	t       testing.TB
 	metrics *Metrics

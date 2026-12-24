@@ -1,11 +1,15 @@
 package metrics_test
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -95,6 +99,46 @@ func ExampleMetrics_Handler() {
 	// # HELP mailer_jobs_total Jobs
 	// # TYPE mailer_jobs_total counter
 	// mailer_jobs_total 1
+}
+
+func ExampleMetrics_SharedCounter() {
+	m, err := metrics.New(metrics.Config{
+		Namespace: "mailer",
+		Shared: &metrics.Shared{
+			URL:           "redis://127.0.0.1:6379/0",
+			Prefix:        "metrics:",
+			Namespace:     "shop",
+			DefaultLabels: [][2]string{{"environment", "production"}},
+			MaxSeries:     1000,
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer m.Close()
+
+	orders := m.SharedCounter("orders_total", "Orders", "status")
+	orders.Inc("paid")
+
+	seconds := m.SharedHistogram("order_seconds", "Time to order", []float64{0.1, 1}, "status")
+	seconds.Observe(0.2, "paid")
+}
+
+func ExampleMetrics_Close() {
+	run := func(ctx context.Context, _ *metrics.Metrics) { <-ctx.Done() }
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	m, err := metrics.New(metrics.Config{
+		Shared: &metrics.Shared{URL: "redis://127.0.0.1:6379", Namespace: "shop"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer m.Close()
+
+	run(ctx, m) // The app's work, which returns when ctx ends.
 }
 
 func handleJob(m *metrics.Metrics) {

@@ -9,3 +9,5 @@
 - Process and Go runtime metrics.
 - Use of an existing `prometheus` registry.
 - `NewFake(t)` with assertions for tests.
+- Shared counters and histograms that add up in Redis with other apps, sent in the background.
+- `Flush()` and `Close()` for the shared metrics.

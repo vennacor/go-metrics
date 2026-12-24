@@ -407,7 +407,7 @@ func TestOneOfTwoMetricsGetsTheName(t *testing.T) {
 			m := newMetrics(t, Config{Registry: registry, DefaultLabels: [][2]string{{"environment", environment}}})
 			group.Go(func() {
 				<-start
-				if _, err := m.findOrAdd(kindCounter, "jobs_total", "", nil, nil); err == nil {
+				if _, err := m.findOrAdd(kindCounter, "jobs_total", "", nil, nil, false); err == nil {
 					defined.Add(1)
 				}
 			})
