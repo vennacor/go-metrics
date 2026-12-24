@@ -97,7 +97,8 @@ A handle that was never defined, such as `var jobs *metrics.Counter`, belongs to
 it always panics under `go test` and is always reported to `slog.Default()` otherwise, whatever
 `Mistakes` or a fake says.
 
-`New` returns an error for an invalid namespace, default label or list of default buckets.
+`New` returns an error for an invalid namespace, default label or list of default buckets. Check it:
+defining a metric on the `nil` it then returns panics.
 
 ## Process metrics
 
@@ -125,8 +126,8 @@ m, err := metrics.New(metrics.Config{
 ```
 
 Defining a name that the registry already has is a mistake. So two `Metrics` on one registry cannot
-define the same exported name. With `ProcessMetrics`, a registry that already has the process or Go
-runtime metrics keeps its own.
+define the same exported name. A name stays taken after its metric is unregistered. With
+`ProcessMetrics`, a registry that already has the process or Go runtime metrics keeps its own.
 
 ## Testing
 

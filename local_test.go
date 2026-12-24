@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -393,6 +394,29 @@ own_total 1
 `
 	if got := scrape(t, m); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestOneOfTwoMetricsGetsTheName(t *testing.T) {
+	for range 2000 {
+		registry := prometheus.NewRegistry()
+		start := make(chan struct{})
+		var defined atomic.Int32
+		var group sync.WaitGroup
+		for _, environment := range []string{"a", "b"} {
+			m := newMetrics(t, Config{Registry: registry, DefaultLabels: [][2]string{{"environment", environment}}})
+			group.Go(func() {
+				<-start
+				if _, err := m.findOrAdd(kindCounter, "jobs_total", "", nil, nil); err == nil {
+					defined.Add(1)
+				}
+			})
+		}
+		close(start)
+		group.Wait()
+		if got := defined.Load(); got != 1 {
+			t.Fatalf("defined by %d", got)
+		}
 	}
 }
 

@@ -140,7 +140,7 @@ func (m *Metrics) findOrAdd(
 		if len(d.labels) == 0 {
 			i.series(nil)
 		}
-		if hasName(m.registry, d.name) || m.registry.Register(i.vector) != nil {
+		if !register(m.registry, d.name, i.vector) {
 			return nil, fmt.Errorf("metric [%s] is already in the registry", name)
 		}
 	}
@@ -160,9 +160,13 @@ func (p nameProbe) Describe(descriptors chan<- *prometheus.Desc) {
 
 func (nameProbe) Collect(chan<- prometheus.Metric) {}
 
-// hasName is needed because Register accepts a name twice when only default label values differ.
-func hasName(registry *prometheus.Registry, name string) bool {
-	return !errors.Is(registry.Register(nameProbe(name)), errNameIsFree)
+var registering sync.Mutex
+
+// register probes first because Register accepts a name twice when only default label values differ.
+func register(registry *prometheus.Registry, name string, vector prometheus.Collector) bool {
+	registering.Lock()
+	defer registering.Unlock()
+	return errors.Is(registry.Register(nameProbe(name)), errNameIsFree) && registry.Register(vector) == nil
 }
 
 // Handler serves the metrics to Prometheus. If some cannot be gathered, it serves the others.
