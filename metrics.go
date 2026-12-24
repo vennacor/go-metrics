@@ -39,6 +39,8 @@ type Config struct {
 	Logger *slog.Logger
 	// Mistakes says what a mistake does. Zero means Panic under go test and Report otherwise.
 	Mistakes Mistakes
+	// Shared holds the settings for metrics that several apps add up in one Redis. Nil means none.
+	Shared *Shared
 }
 
 // Metrics defines and serves metrics. It can be used from any goroutine.
@@ -51,6 +53,7 @@ type Metrics struct {
 	mu          sync.Mutex
 	instruments map[string]*instrument
 	fake        *Fake
+	store       *store
 }
 
 // New checks the settings and returns a Metrics that uses them.
@@ -58,7 +61,8 @@ func New(config Config) (*Metrics, error) {
 	if config.Namespace != "" && !isMetricName(config.Namespace) {
 		return nil, fmt.Errorf("invalid namespace [%s]", config.Namespace)
 	}
-	if err := checkDefaultLabels(config.DefaultLabels); err != nil {
+	defaults, err := cleanDefaultLabels("default label", config.DefaultLabels)
+	if err != nil {
 		return nil, err
 	}
 	if config.DefaultBuckets == nil {
@@ -68,9 +72,11 @@ func New(config Config) (*Metrics, error) {
 		return nil, errors.New("the default buckets must be finite and ascending, and at least one")
 	}
 
-	defaults := slices.Clone(config.DefaultLabels)
-	for i := range defaults {
-		defaults[i][1] = clean(defaults[i][1])
+	var store *store
+	if config.Shared != nil {
+		if store, err = newStore(config.Shared); err != nil {
+			return nil, err
+		}
 	}
 	registry := config.Registry
 	if registry == nil {
@@ -88,6 +94,7 @@ func New(config Config) (*Metrics, error) {
 		registry:    registry,
 		reporter:    newReporter(config.Logger, config.Mistakes),
 		instruments: map[string]*instrument{},
+		store:       store,
 	}, nil
 }
 

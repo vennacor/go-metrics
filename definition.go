@@ -110,18 +110,20 @@ func isLabelName(name string) bool {
 	return isMetricName(name) && !strings.Contains(name, ":") && !strings.HasPrefix(name, "__")
 }
 
-func checkDefaultLabels(labels [][2]string) error {
+func cleanDefaultLabels(what string, labels [][2]string) ([][2]string, error) {
+	labels = slices.Clone(labels)
 	for i, label := range labels {
 		if !isLabelName(label[0]) {
-			return fmt.Errorf("invalid default label name [%s]", label[0])
+			return nil, fmt.Errorf("invalid %s name [%s]", what, label[0])
 		}
 		for _, other := range labels[:i] {
 			if other[0] == label[0] {
-				return fmt.Errorf("default label [%s] is set twice", label[0])
+				return nil, fmt.Errorf("%s [%s] is set twice", what, label[0])
 			}
 		}
+		labels[i][1] = clean(label[1])
 	}
-	return nil
+	return labels, nil
 }
 
 func areBuckets(buckets []float64) bool {
