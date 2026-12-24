@@ -287,6 +287,10 @@ assertion about a metric or label that does not exist fails.
 A failed assertion or a mistake marks the test as failed and lets it go on. Mistakes made after the
 test has ended, for example by a goroutine that is still running, are ignored.
 
+## Demo
+
+[`demo/`](demo/README.md) is a Django shop and a Go worker that add up one counter through Redis.
+
 ## License
 
 MIT. See the `LICENSE` file.

@@ -58,3 +58,24 @@ jobs:
         with:
           go-version: stable
       - run: go test ./...
+
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: demo/go.sum
+      - run: go vet ./...
+        working-directory: demo
+      - run: go mod tidy -diff
+        working-directory: demo
+      - run: go test -race ./...
+        working-directory: demo
+      - run: docker compose -f demo/docker-compose.yml up -d --build --wait
+      - run: python3 demo/check.py
+      - run: docker compose -f demo/docker-compose.yml logs
+        if: failure()
+      - run: docker compose -f demo/docker-compose.yml down -v
+        if: always()
