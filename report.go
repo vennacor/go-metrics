@@ -28,6 +28,7 @@ var undefined = newReporter(nil, 0)
 type reporter struct {
 	logger *slog.Logger
 	mode   Mistakes
+	fail   func(message string)
 	mu     sync.Mutex
 	seen   map[string]time.Time
 }
@@ -43,6 +44,10 @@ func newReporter(logger *slog.Logger, mode Mistakes) *reporter {
 }
 
 func (r *reporter) mistake(message string) {
+	if r.fail != nil {
+		r.fail(message)
+		return
+	}
 	if r.mode == Panic {
 		panic(message)
 	}

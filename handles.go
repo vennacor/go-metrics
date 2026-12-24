@@ -21,31 +21,27 @@ type instrument struct {
 	*definition
 	reporter *reporter
 	vector   prometheus.Collector
+	fake     *Fake
 }
 
 var inert = &instrument{}
 
-func newInstrument(d *definition, r *reporter) *instrument {
+func newVector(d *definition) prometheus.Collector {
 	help := strings.ToValidUTF8(cmp.Or(d.help, d.name), "?")
 	options := prometheus.Opts{Name: d.name, Help: help, ConstLabels: prometheus.Labels{}}
 	for _, label := range d.defaults {
 		options.ConstLabels[label[0]] = label[1]
 	}
-	i := &instrument{definition: d, reporter: r}
 	switch d.kind {
 	case kindCounter:
-		i.vector = prometheus.NewCounterVec(prometheus.CounterOpts(options), d.labels)
+		return prometheus.NewCounterVec(prometheus.CounterOpts(options), d.labels)
 	case kindGauge:
-		i.vector = prometheus.NewGaugeVec(prometheus.GaugeOpts(options), d.labels)
-	case kindHistogram:
-		i.vector = prometheus.NewHistogramVec(prometheus.HistogramOpts{
+		return prometheus.NewGaugeVec(prometheus.GaugeOpts(options), d.labels)
+	default:
+		return prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: options.Name, Help: options.Help, ConstLabels: options.ConstLabels, Buckets: d.buckets,
 		}, d.labels)
 	}
-	if len(d.labels) == 0 {
-		i.series(nil)
-	}
-	return i
 }
 
 func (i *instrument) series(values []string) any {
@@ -70,6 +66,10 @@ func (i *instrument) record(op operation, value float64, labels []string) {
 	values := make([]string, len(labels))
 	for n, label := range labels {
 		values[n] = clean(label)
+	}
+	if i.fake != nil {
+		i.fake.add(call{op, i.key, values, value})
+		return
 	}
 	switch series := i.series(values); op {
 	case opAdd:

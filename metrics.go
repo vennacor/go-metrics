@@ -50,6 +50,7 @@ type Metrics struct {
 	reporter    *reporter
 	mu          sync.Mutex
 	instruments map[string]*instrument
+	fake        *Fake
 }
 
 // New checks the settings and returns a Metrics that uses them.
@@ -133,9 +134,15 @@ func (m *Metrics) findOrAdd(
 		}
 		return known, nil
 	}
-	i := newInstrument(d, m.reporter)
-	if hasName(m.registry, d.name) || m.registry.Register(i.vector) != nil {
-		return nil, fmt.Errorf("metric [%s] is already in the registry", name)
+	i := &instrument{definition: d, reporter: m.reporter, fake: m.fake}
+	if m.fake == nil {
+		i.vector = newVector(d)
+		if len(d.labels) == 0 {
+			i.series(nil)
+		}
+		if hasName(m.registry, d.name) || m.registry.Register(i.vector) != nil {
+			return nil, fmt.Errorf("metric [%s] is already in the registry", name)
+		}
 	}
 	m.instruments[name] = i
 	return i, nil
