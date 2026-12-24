@@ -3,6 +3,7 @@ package metrics
 import (
 	"cmp"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -25,7 +26,8 @@ type instrument struct {
 var inert = &instrument{}
 
 func newInstrument(d *definition, r *reporter) *instrument {
-	options := prometheus.Opts{Name: d.name, Help: cmp.Or(d.help, d.name), ConstLabels: prometheus.Labels{}}
+	help := strings.ToValidUTF8(cmp.Or(d.help, d.name), "?")
+	options := prometheus.Opts{Name: d.name, Help: help, ConstLabels: prometheus.Labels{}}
 	for _, label := range d.defaults {
 		options.ConstLabels[label[0]] = label[1]
 	}

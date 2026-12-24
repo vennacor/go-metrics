@@ -94,6 +94,14 @@ func TestHandlerServesTheSameText(t *testing.T) {
 	}
 }
 
+func TestHelpIsValidUTF8(t *testing.T) {
+	m := newMetrics(t, Config{})
+	m.Counter("jobs_total", "Jobs \xFF done").Inc()
+	if text := scrape(t, m); !hasLine(text, "# HELP jobs_total Jobs ? done") {
+		t.Errorf("got:\n%s", text)
+	}
+}
+
 func TestEmptyNamespace(t *testing.T) {
 	m := newMetrics(t, Config{})
 	m.Counter("jobs_total", "Jobs").Inc()

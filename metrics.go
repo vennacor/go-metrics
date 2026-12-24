@@ -27,7 +27,7 @@ type Config struct {
 	// DefaultLabels are name and value pairs that every metric gets.
 	DefaultLabels [][2]string
 	// DefaultBuckets are for histograms that are defined without buckets. Nil means the standard
-	// list, from 0.005 to 10.
+	// list, from 0.005 to 10. An empty list that is not nil is an error.
 	DefaultBuckets []float64
 	// ProcessMetrics adds the process and Go runtime metrics of the official client, without the
 	// namespace. A registry that already has them keeps its own.
