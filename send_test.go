@@ -737,17 +737,25 @@ func TestACorruptAnswerNeverEndsTheApp(t *testing.T) {
 	for index, step := range []string{"AUTH", "SELECT", "SCRIPT", "EVALSHA"} {
 		t.Run(step, func(t *testing.T) {
 			t.Parallel()
-			server := newStub(t, func(_, i int, command []string) string {
-				if i < index {
+			server := newStub(t, func(connection, i int, command []string) string {
+				if connection > 0 && command[0] == "EVALSHA" {
+					return ":1\r\n"
+				}
+				if connection > 0 || i < index {
 					return "+OK\r\n"
 				}
 				wantEqual(t, command[0], step)
 				return "*999999999999999\r\n"
 			})
 			m, book := sharing(t, Shared{URL: server.url + "/1"}, nil)
-			m.SharedCounter("jobs_total", "Jobs").Inc()
-			m.Close()
+			jobs := m.SharedCounter("jobs_total", "Jobs")
+			jobs.Inc()
+			m.Flush()
 			book.want(t, "dropped shared metrics: sending them failed unexpectedly")
+			jobs.Inc()
+			m.Close()
+			first := strings.Join([]string{"AUTH", "SELECT", "SCRIPT", "EVALSHA"}[:index+1], " ")
+			wantEqual(t, server.commands(), []string{first, "AUTH SELECT SCRIPT EVALSHA"})
 		})
 	}
 }
@@ -786,13 +794,21 @@ func TestAddressIsNeverRepeated(t *testing.T) {
 	closed := listener.Addr().String()
 	listener.Close()
 	unknownHost := strings.Repeat("a", 64) + ".invalid"
-	repeating := newStub(t, func(int, int, []string) string {
-		return "-ERR unknown command `AUTH`, with args beginning with: `user` `secret`\r\n"
-	})
+	refusing := func(refused, reply string) string {
+		return newStub(t, func(_, _ int, command []string) string {
+			if command[0] == refused {
+				return reply
+			}
+			return "+OK\r\n"
+		}).url
+	}
 	for address, want := range map[string]string{
-		"redis://user:secret@" + closed:      "connection refused",
-		"redis://user:secret@" + unknownHost: "the Redis host was not found",
-		repeating.url:                        "Redis answered: ERR unknown command `AUTH`",
+		"redis://user:secret@" + closed:                                                     "connection refused",
+		"redis://user:secret@" + unknownHost:                                                "the Redis host was not found",
+		refusing("AUTH", "-ERR login failed for user user with secret\r\n"):                 "Redis refused the login",
+		refusing("AUTH", "-ERR unknown command `AUTH`, with args: `user` `secret`\r\n"):     "Redis refused the login",
+		refusing("AUTH", "-WRONGPASS user secret\r\n"):                                      "Redis answered: WRONGPASS",
+		refusing("SCRIPT", "-ERR unknown command `SCRIPT`, with args: `user` `secret`\r\n"): "Redis answered: ERR unknown command `SCRIPT`",
 	} {
 		_, err := trySend(senderTo(t, address), testTimeout, someEntries(t, 1)...)
 		wantProblem(t, err, want)

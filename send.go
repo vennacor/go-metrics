@@ -17,6 +17,9 @@ var writeSource string
 
 var writeScript = redis.NewScript(4, writeSource)
 
+// errLogin replaces a text that can name the user.
+var errLogin = errors.New("Redis refused the login")
+
 type entry struct {
 	metric  *sharedMetric
 	member  string
@@ -102,7 +105,12 @@ func (s *sender) login(connection redis.Conn) error {
 		if s.address.username != "" {
 			login = []any{s.address.username, s.address.password}
 		}
-		if _, err := connection.Do("AUTH", login...); err != nil {
+		_, err := connection.Do("AUTH", login...)
+		var refused redis.Error
+		if errors.As(err, &refused) && strings.HasPrefix(string(refused), "ERR ") {
+			return errLogin
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -197,6 +205,8 @@ func problem(ctx context.Context, err error) error {
 	switch {
 	case ctx.Err() != nil, errors.As(err, &network) && network.Timeout():
 		return errors.New("Redis did not answer in time")
+	case errors.Is(err, errLogin):
+		return errLogin
 	case errors.As(err, &refused):
 		return errors.New(answer(string(refused)))
 	case errors.As(err, &lookup):
