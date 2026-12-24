@@ -312,7 +312,7 @@ func TestPrefixIsInOnePairOfBraces(t *testing.T) {
 
 func TestStoredDefinition(t *testing.T) {
 	defaults := [][2]string{{"environment", "test"}}
-	help := "Back\\slash\nline \"é\" \xFF"
+	help := "Back\\slash\nline \"é\" \xC0\xAF"
 	d, err := newDefinition(kindHistogram, "app", "seconds", help, []string{"queue"}, defaults, []float64{0.5, 1, 1e25})
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestStoredDefinition(t *testing.T) {
 			"{metrics:}:histogram:app_seconds", "{metrics:}histogram_METRIC_KEYS",
 			"{metrics:}series:app_seconds", "{metrics:}layout",
 		},
-		meta: `{"name":"app_seconds","help":"Back\\\\slash\\nline \"\u00e9\" ?","type":"histogram",` +
+		meta: `{"name":"app_seconds","help":"Back\\\\slash\\nline \"\u00e9\" ??","type":"histogram",` +
 			`"labelNames":["queue","environment"],"buckets":[0.5,1,1.0e+25]}`,
 		limit: 7,
 		buckets: []string{
@@ -416,9 +416,9 @@ func TestStoresThousandsOfBuckets(t *testing.T) {
 func TestAFailedWriteChangesNothing(t *testing.T) {
 	const (
 		hash   = ":histogram:app_broken"
-		first  = `{"b":1,"labelValues":[]}`
-		second = `{"b":2,"labelValues":[]}`
-		sum    = `{"b":"sum","labelValues":[]}`
+		first  = `{"b":1,"labelValues":["a"]}`
+		second = `{"b":2,"labelValues":["a"]}`
+		sum    = `{"b":"sum","labelValues":["a"]}`
 	)
 	for _, test := range []struct {
 		name    string
@@ -438,9 +438,12 @@ func TestAFailedWriteChangesNothing(t *testing.T) {
 					t.Parallel()
 					r := newTestRedis(t)
 					s := r.sender()
-					broken := r.metric(kindHistogram, "broken", limit, []float64{1, 2, 3})
+					broken := r.metric(kindHistogram, "broken", limit, []float64{1, 2, 3}, "queue")
+					seen := func(queue string, sum float64, buckets ...uint64) entry {
+						return entry{broken, jsonStrings([]string{queue}), sum, buckets}
+					}
 					if stored {
-						wantOutcomes(t, s, []entry{observed(broken, 0.1, 5, 6, 0, 0)}, outcome{})
+						wantOutcomes(t, s, []entry{seen("a", 0.1, 5, 6, 0, 0)}, outcome{})
 					}
 					arguments := slices.Clone(test.command[1:])
 					arguments[0] = r.key(arguments[0].(string))
@@ -452,13 +455,19 @@ func TestAFailedWriteChangesNothing(t *testing.T) {
 
 					good := r.metric(kindCounter, "good_total", 1000, nil)
 					failed := outcome{statusFailed, "Redis answered: " + test.want}
-					entries := []entry{observed(broken, 4.5, 1, 1, 1, 0), counted(good, 1)}
+					entries := []entry{seen("a", 4.5, 1, 1, 1, 0), counted(good, 1)}
 					wantOutcomes(t, s, entries[:1], failed)
 					wantEqual(t, r.dump(), before)
 					wantOutcomes(t, s, entries, failed, outcome{})
 					after := r.dump()
 					maps.DeleteFunc(after, func(key string, _ any) bool { _, ok := before[key]; return !ok })
 					wantEqual(t, after, before)
+
+					if test.command[0] == "HSET" {
+						wantOutcomes(t, s, []entry{entries[0], seen("b", 1.5, 0, 1, 0, 0)}, failed, outcome{})
+						wantEqual(t, r.run("HGET", broken.keys[0], `{"b":"sum","labelValues":["b"]}`), []byte("1.5"))
+						wantEqual(t, r.run("HGET", broken.keys[0], `{"b":2,"labelValues":["b"]}`), []byte("1"))
+					}
 				})
 			}
 		}

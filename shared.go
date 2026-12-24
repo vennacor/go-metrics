@@ -14,7 +14,8 @@ const defaultMaxSeries = 1000
 
 // Shared holds the settings for counters and histograms that several apps add up in one Redis.
 type Shared struct {
-	// URL is the address of an unencrypted Redis, like redis://user:password@localhost:6379/0.
+	// URL is the address of an unencrypted Redis, like redis://user:password@localhost:6379/0. A user
+	// name without a password logs in as the default user.
 	URL string
 	// Prefix is the text that every Redis key starts with. Empty means "metrics:".
 	Prefix string
@@ -134,7 +135,7 @@ func newSharedMetric(d *definition, prefix string, limit int) *sharedMetric {
 	for _, label := range d.defaults {
 		labels = append(labels, label[0])
 	}
-	help := strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(strings.ToValidUTF8(d.help, "?"))
+	help := strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(replaceInvalid(d.help, len(d.help)))
 	meta := fmt.Sprintf(`{"name":%s,"help":%s,"type":"%s","labelNames":%s`,
 		jsonString(d.name), jsonString(help), d.kind, jsonStrings(labels))
 
