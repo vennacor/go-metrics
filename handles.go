@@ -63,6 +63,10 @@ func (i *instrument) record(op operation, value float64, labels []string) {
 		return
 	}
 	if err := i.check(labels, value); err != nil {
+		if i.shared && i.fake == nil && i.buffer.isClosing() {
+			i.reporter.report(errClosed.Error())
+			return
+		}
 		i.reporter.mistake(err.Error())
 		return
 	}

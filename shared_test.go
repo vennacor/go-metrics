@@ -120,6 +120,26 @@ func TestSharedDefinitions(t *testing.T) {
 	wantLine(t, m, "jobs_total 1")
 }
 
+func TestTheFirstOfTwoMetricsKeepsWorking(t *testing.T) {
+	sender := &fakeSender{}
+	m, book := sharing(t, Shared{}, sender)
+	shared := m.SharedCounter("mails_total", "Mails")
+	local := m.Counter("jobs_total", "Jobs")
+	m.Counter("mails_total", "Mails").Inc()
+	m.SharedCounter("jobs_total", "Jobs").Inc()
+	book.want(t, "metric [mails_total] is already defined as a shared metric",
+		"metric [jobs_total] is already defined as a local metric")
+
+	shared.Inc()
+	local.Inc()
+	m.Close()
+	sender.wantTotal(t, "mails_total", 1)
+	wantEqual(t, len(sender.stored), 1)
+	wantLine(t, m, "jobs_total 1")
+	local.Inc()
+	wantLine(t, m, "jobs_total 2")
+}
+
 func TestSharedMistakes(t *testing.T) {
 	m := newMetrics(t, Config{Shared: &Shared{URL: "redis://localhost"}, Mistakes: Panic})
 	jobs := m.SharedCounter("jobs_total", "Jobs", "queue")

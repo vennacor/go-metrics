@@ -733,6 +733,25 @@ func TestAnUnexpectedAnswerEndsTheGroup(t *testing.T) {
 	}
 }
 
+func TestACorruptAnswerNeverEndsTheApp(t *testing.T) {
+	for index, step := range []string{"AUTH", "SELECT", "SCRIPT", "EVALSHA"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			server := newStub(t, func(_, i int, command []string) string {
+				if i < index {
+					return "+OK\r\n"
+				}
+				wantEqual(t, command[0], step)
+				return "*999999999999999\r\n"
+			})
+			m, book := sharing(t, Shared{URL: server.url + "/1"}, nil)
+			m.SharedCounter("jobs_total", "Jobs").Inc()
+			m.Close()
+			book.want(t, "dropped shared metrics: sending them failed unexpectedly")
+		})
+	}
+}
+
 func TestAddressIsNeverRepeated(t *testing.T) {
 	const invalid = "the Redis address is not valid"
 	const encrypted = "encrypted Redis connections (rediss://) are not supported"

@@ -79,17 +79,38 @@ func (s *sender) ready(ctx context.Context) error {
 }
 
 func (s *sender) load(ctx context.Context) error {
-	if s.connection == nil {
-		connection, err := redis.DialContext(ctx, "tcp", s.address.host,
-			redis.DialUsername(s.address.username),
-			redis.DialPassword(s.address.password),
-			redis.DialDatabase(s.address.database))
-		if err != nil {
+	if s.connection != nil {
+		return s.use(ctx, writeScript.Load)
+	}
+	connection, err := redis.DialContext(ctx, "tcp", s.address.host)
+	if err != nil {
+		return err
+	}
+	s.connection = connection
+	return s.use(ctx, func(connection redis.Conn) error {
+		if err := s.login(connection); err != nil {
 			return err
 		}
-		s.connection = connection
+		return writeScript.Load(connection)
+	})
+}
+
+// login is not left to redigo, which does it on a goroutine of its own, where a panic ends the app.
+func (s *sender) login(connection redis.Conn) error {
+	if s.address.password != "" {
+		login := []any{s.address.password}
+		if s.address.username != "" {
+			login = []any{s.address.username, s.address.password}
+		}
+		if _, err := connection.Do("AUTH", login...); err != nil {
+			return err
+		}
 	}
-	return s.use(ctx, writeScript.Load)
+	if s.address.database != 0 {
+		_, err := connection.Do("SELECT", s.address.database)
+		return err
+	}
+	return nil
 }
 
 // send is never repeated: after an error nobody knows which entries Redis stored.

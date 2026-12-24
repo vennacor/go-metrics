@@ -96,6 +96,12 @@ func (b *buffer) add(h *heldMetric, member string, value float64) error {
 	return h.add(member, value)
 }
 
+func (b *buffer) isClosing() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closing
+}
+
 func (h *heldMetric) add(member string, value float64) error {
 	s := h.series[member]
 	if s == nil {
@@ -188,6 +194,7 @@ func (b *buffer) runRound() (last bool) {
 	messages := b.sendAll(waiting, last)
 	if last {
 		b.sender.close()
+		b.forgetAll()
 	}
 	disconnected := make(chan struct{})
 	stop := context.AfterFunc(b.ctx, func() {
@@ -201,6 +208,14 @@ func (b *buffer) runRound() (last bool) {
 		<-disconnected
 	}
 	return last
+}
+
+func (b *buffer) forgetAll() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, h := range b.metrics {
+		h.series, h.accepted = nil, 0
+	}
 }
 
 func (b *buffer) sendAll(waiting []*heldSeries, last bool) (messages []string) {

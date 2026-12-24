@@ -613,6 +613,42 @@ func TestWritesAfterClose(t *testing.T) {
 	}
 }
 
+func TestAMistakeAfterCloseIsOnlyReported(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, book := sharing(t, Shared{}, &fakeSender{})
+		m.reporter.mode = Panic
+		mails := m.SharedCounter("mails_total", "Mails", "queue")
+		jobs := m.Counter("jobs_total", "Jobs", "queue")
+		wantPanic(t, "metric [mails_total] takes 1 label (queue), got 0", func() { mails.Inc() })
+		m.Close()
+		mails.Inc()
+		mails.Add(-1, "a")
+		book.want(t, "dropped shared metrics: they were recorded after Close")
+		wantPanic(t, "metric [jobs_total] takes 1 label (queue), got 0", func() { jobs.Inc() })
+	})
+}
+
+func TestNothingIsKeptAfterClose(t *testing.T) {
+	broken := func(context.Context) error { return errors.New("broken") }
+	for name, sender := range map[string]*fakeSender{
+		"not ready":  {onReady: broken},
+		"not sent":   {onSend: onFirst(broken)},
+		"unexpected": {onReady: func(context.Context) error { panic("secret") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, _ := sharing(t, Shared{MaxSeries: -1}, sender)
+				jobs := m.SharedCounter("jobs_total", "Jobs", "queue")
+				for i := range 500 {
+					jobs.Inc(strconv.Itoa(i))
+				}
+				m.Close()
+				wantEqual(t, len(m.instruments["jobs_total"].held.series), 0)
+			})
+		})
+	}
+}
+
 func TestLogHandlers(t *testing.T) {
 	refuse := func(_ context.Context, entries []entry) ([]outcome, error) {
 		return slices.Repeat([]outcome{{status: statusDiffers}}, len(entries)), nil
