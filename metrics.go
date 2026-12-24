@@ -39,6 +39,8 @@ type Config struct {
 	Logger *slog.Logger
 	// Mistakes says what a mistake does. Zero means Panic under go test and Report otherwise.
 	Mistakes Mistakes
+	// Shared holds the settings for metrics that several apps add up in one Redis. Nil means none.
+	Shared *Shared
 }
 
 // Metrics defines and serves metrics. It can be used from any goroutine.
@@ -51,6 +53,8 @@ type Metrics struct {
 	mu          sync.Mutex
 	instruments map[string]*instrument
 	fake        *Fake
+	store       *store
+	buffer      *buffer
 }
 
 // New checks the settings and returns a Metrics that uses them.
@@ -58,7 +62,8 @@ func New(config Config) (*Metrics, error) {
 	if config.Namespace != "" && !isMetricName(config.Namespace) {
 		return nil, fmt.Errorf("invalid namespace [%s]", config.Namespace)
 	}
-	if err := checkDefaultLabels(config.DefaultLabels); err != nil {
+	defaults, err := cleanDefaultLabels("default label", config.DefaultLabels)
+	if err != nil {
 		return nil, err
 	}
 	if config.DefaultBuckets == nil {
@@ -68,9 +73,11 @@ func New(config Config) (*Metrics, error) {
 		return nil, errors.New("the default buckets must be finite and ascending, and at least one")
 	}
 
-	defaults := slices.Clone(config.DefaultLabels)
-	for i := range defaults {
-		defaults[i][1] = clean(defaults[i][1])
+	var store *store
+	if config.Shared != nil {
+		if store, err = newStore(config.Shared); err != nil {
+			return nil, err
+		}
 	}
 	registry := config.Registry
 	if registry == nil {
@@ -81,37 +88,53 @@ func New(config Config) (*Metrics, error) {
 		_ = registry.Register(collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 		_ = registry.Register(collectors.NewGoCollector())
 	}
-	return &Metrics{
+	m := &Metrics{
 		namespace:   config.Namespace,
 		defaults:    defaults,
 		buckets:     slices.Clone(config.DefaultBuckets),
 		registry:    registry,
 		reporter:    newReporter(config.Logger, config.Mistakes),
 		instruments: map[string]*instrument{},
-	}, nil
+		store:       store,
+	}
+	if store != nil {
+		m.buffer = newBuffer(newSender(store.address), m.reporter)
+	}
+	return m, nil
 }
 
 // Counter defines a counter, or returns the one already defined this way.
 func (m *Metrics) Counter(name, help string, labels ...string) *Counter {
-	return &Counter{m.define(kindCounter, name, help, nil, labels)}
+	return &Counter{m.define(kindCounter, name, help, nil, labels, false)}
 }
 
 // Gauge defines a gauge, or returns the one already defined this way.
 func (m *Metrics) Gauge(name, help string, labels ...string) *Gauge {
-	return &Gauge{m.define(kindGauge, name, help, nil, labels)}
+	return &Gauge{m.define(kindGauge, name, help, nil, labels, false)}
 }
 
 // Histogram defines a histogram, or returns the one already defined this way. Nil or empty buckets
 // mean the default ones.
 func (m *Metrics) Histogram(name, help string, buckets []float64, labels ...string) *Histogram {
-	if len(buckets) == 0 {
-		buckets = m.buckets
-	}
-	return &Histogram{m.define(kindHistogram, name, help, buckets, labels)}
+	return &Histogram{m.define(kindHistogram, name, help, buckets, labels, false)}
 }
 
-func (m *Metrics) define(kind kind, name, help string, buckets []float64, labels []string) *instrument {
-	i, err := m.findOrAdd(kind, name, help, buckets, labels)
+// SharedCounter defines a counter that several apps add up in Redis, or returns the one already
+// defined this way. Handler and Render do not contain it.
+func (m *Metrics) SharedCounter(name, help string, labels ...string) *Counter {
+	return &Counter{m.define(kindCounter, name, help, nil, labels, true)}
+}
+
+// SharedHistogram defines a histogram that several apps add up in Redis, or returns the one already
+// defined this way. Nil or empty buckets mean the default ones. Handler and Render do not contain it.
+func (m *Metrics) SharedHistogram(name, help string, buckets []float64, labels ...string) *Histogram {
+	return &Histogram{m.define(kindHistogram, name, help, buckets, labels, true)}
+}
+
+func (m *Metrics) define(
+	kind kind, name, help string, buckets []float64, labels []string, shared bool,
+) *instrument {
+	i, err := m.findOrAdd(kind, name, help, buckets, labels, shared)
 	if err != nil {
 		m.reporter.mistake(err.Error())
 		return inert
@@ -120,22 +143,44 @@ func (m *Metrics) define(kind kind, name, help string, buckets []float64, labels
 }
 
 func (m *Metrics) findOrAdd(
-	kind kind, name, help string, buckets []float64, labels []string,
+	kind kind, name, help string, buckets []float64, labels []string, shared bool,
 ) (*instrument, error) {
-	d, err := newDefinition(kind, m.namespace, name, help, labels, m.defaults, buckets)
+	namespace, defaults := m.namespace, m.defaults
+	if shared && m.fake == nil {
+		if m.store == nil {
+			return nil, fmt.Errorf("metric [%s] is shared, but there are no shared settings", name)
+		}
+		namespace, defaults = m.store.namespace, m.store.defaults
+	}
+	if kind == kindHistogram && len(buckets) == 0 {
+		buckets = m.buckets
+	}
+	d, err := newDefinition(kind, namespace, name, help, labels, defaults, buckets)
 	if err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if known, ok := m.instruments[name]; ok {
+		if known.shared != shared {
+			where := "local"
+			if known.shared {
+				where = "shared"
+			}
+			return nil, fmt.Errorf("metric [%s] is already defined as a %s metric", name, where)
+		}
 		if !known.matches(d) {
 			return nil, fmt.Errorf("metric [%s] is already defined differently", name)
 		}
 		return known, nil
 	}
-	i := &instrument{definition: d, reporter: m.reporter, fake: m.fake}
-	if m.fake == nil {
+	i := &instrument{definition: d, reporter: m.reporter, fake: m.fake, shared: shared}
+	switch {
+	case m.fake != nil:
+	case shared:
+		i.buffer = m.buffer
+		i.held = m.buffer.hold(newSharedMetric(d, m.store.prefix, m.store.maxSeries(name)), d.buckets)
+	default:
 		i.vector = newVector(d)
 		if len(d.labels) == 0 {
 			i.series(nil)
@@ -146,6 +191,22 @@ func (m *Metrics) findOrAdd(
 	}
 	m.instruments[name] = i
 	return i, nil
+}
+
+// Flush sends the shared metrics that were recorded so far and waits for that at most one second.
+func (m *Metrics) Flush() {
+	if m.buffer != nil {
+		m.buffer.flush()
+	}
+}
+
+// Close sends the shared metrics that were recorded so far, waits for that at most about one second,
+// and ends the connection. Call it before the process exits. Shared metrics that are recorded later
+// are dropped, and local ones keep working.
+func (m *Metrics) Close() {
+	if m.buffer != nil {
+		m.buffer.close()
+	}
 }
 
 var errNameIsFree = errors.New("the name is free")

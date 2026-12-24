@@ -22,6 +22,9 @@ type instrument struct {
 	reporter *reporter
 	vector   prometheus.Collector
 	fake     *Fake
+	shared   bool
+	buffer   *buffer
+	held     *heldMetric
 }
 
 var inert = &instrument{}
@@ -60,6 +63,10 @@ func (i *instrument) record(op operation, value float64, labels []string) {
 		return
 	}
 	if err := i.check(labels, value); err != nil {
+		if i.shared && i.fake == nil && i.buffer.isClosing() {
+			i.reporter.report(errClosed.Error())
+			return
+		}
 		i.reporter.mistake(err.Error())
 		return
 	}
@@ -69,6 +76,19 @@ func (i *instrument) record(op operation, value float64, labels []string) {
 	}
 	if i.fake != nil {
 		i.fake.add(call{op, i.key, values, value})
+		return
+	}
+	if i.shared {
+		for _, label := range i.defaults {
+			values = append(values, label[1])
+		}
+		switch err := i.buffer.add(i.held, jsonStrings(values), value); err {
+		case nil:
+		case errTooLarge:
+			i.reporter.mistake(fmt.Sprintf("metric [%s] cannot add a value this large", i.key))
+		default:
+			i.reporter.report(err.Error())
+		}
 		return
 	}
 	switch series := i.series(values); op {

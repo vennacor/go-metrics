@@ -66,6 +66,131 @@ Go reads the label value at the `defer` line. A change to `provider` after that 
 Keep label values few. A user id or a full URL makes a new series each time, and local metrics have
 no series limit. Label values are cut to 200 characters, and bytes that are not valid UTF-8 become `?`.
 
+## Shared metrics
+
+Shared counters and histograms add up in Redis or Valkey, together with those of other processes and
+of apps that use another library of the standard.
+
+```go
+m, err := metrics.New(metrics.Config{
+	Namespace: "mailer",
+	Shared: &metrics.Shared{
+		URL:           "redis://127.0.0.1:6379/0",
+		Prefix:        "metrics:",
+		Namespace:     "shop",
+		DefaultLabels: [][2]string{{"environment", "production"}},
+		MaxSeries:     1000,
+	},
+})
+if err != nil {
+	log.Fatal(err)
+}
+defer m.Close()
+
+orders := m.SharedCounter("orders_total", "Orders", "status")
+orders.Inc("paid")
+
+seconds := m.SharedHistogram("order_seconds", "Time to order", []float64{0.1, 1}, "status")
+seconds.Observe(0.2, "paid")
+```
+
+`Handler()` and `Render()` do not contain shared metrics. The Django, PHP or Laravel app that uses
+the same Redis serves them.
+
+`Shared` needs its own namespace and default labels. Those of `Config` are only for local metrics.
+To add up with another app, these must be the same in both:
+
+- the Redis server and database number
+- the prefix and the namespace
+- the metric's name, type and label names, with the labels in the same order
+- the names of the default labels, in the same order
+- the buckets of a histogram
+- the series limit: `MaxSeries`, or `MaxSeriesFor` for one metric
+
+If the label names or the buckets differ from the stored ones, that is reported and the values are
+dropped. Other differences are not noticed: the apps then do not add up, or use different limits.
+Values for new series are also reported and dropped once a metric has reached its limit. A local and
+a shared metric cannot have the same name.
+
+Go cannot tell a setting that you leave out from an empty one. So three settings work differently
+from the other libraries:
+
+- Leaving out `Namespace` in `Shared` is no error. The names then have no namespace.
+- An empty `Prefix` means `metrics:`. Elsewhere an empty prefix means the same as `metrics`, without
+  the colon, so set `Prefix: "metrics"` to add up with such an app.
+- `MaxSeries: 0` means 1000. For no limit, set a negative number. In `MaxSeriesFor`, 0 also means no
+  limit.
+
+### When Redis is down
+
+Recording never waits for Redis. It adds to totals in memory, and one goroutine sends them every
+second. It starts with the first shared value. While Redis cannot be reached, or refuses the login,
+the totals stay in memory and are sent once it answers again.
+
+Some values can still be lost:
+
+- If the connection breaks while a group of up to 200 series is being sent, or the answer takes
+  longer than a second, that group may have arrived. It is dropped and not sent again, so an outage
+  can make the totals too low, never too high.
+- Values that Redis refuses are dropped, for example when it is out of memory.
+- What is still in memory when the process ends is lost.
+
+`MaxSeries` also limits what is kept in memory during an outage: new series over the limit are
+dropped. With a negative `MaxSeries` nothing limits it.
+
+Reports say whether values were kept or dropped. They are `slog` errors, each message at most once
+an hour, and never a panic.
+
+### Redis permissions
+
+A Redis user with restricted commands needs these, on keys that start with the prefix in braces,
+such as `{metrics:}*`:
+
+- `AUTH`, `SELECT` for a database other than 0, `SCRIPT LOAD` and `EVALSHA`
+- `GET`, `SETNX` and `TYPE`
+- `HGET`, `HSET`, `HSETNX`, `HDEL`, `HINCRBY` and `HINCRBYFLOAT`
+- `SADD`
+- `ZADD`, `ZCARD` and `ZSCORE`
+
+A user who lacks some of them can leave a series partly stored.
+
+### Shutdown
+
+`Close()` sends what was recorded so far, waits for that at most about one second, and ends the
+connection. If Redis is slow or silent, the rest is dropped and reported. Values recorded after
+`Close()` are dropped too. Local metrics keep working.
+
+Call it before the process exits, also when a signal ends it:
+
+```go
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	m, err := metrics.New(metrics.Config{
+		Shared: &metrics.Shared{URL: "redis://127.0.0.1:6379", Namespace: "shop"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer m.Close()
+
+	run(ctx, m) // The app's work, which returns when ctx ends.
+}
+```
+
+`os.Exit` and `log.Fatal` skip `defer`, so call `Close()` before them.
+
+`Flush()` also sends what was recorded so far and waits at most one second, but the metrics can be
+used afterwards. If Redis is slow, it can return before the values are sent.
+
+### Not supported
+
+- shared gauges
+- Redis Cluster and Sentinel
+- encrypted connections (`rediss://`)
+- reading, pruning or wiping the shared totals
+
 ## Serving the metrics
 
 `Handler()` returns an `http.Handler` for a route of your app:
@@ -132,7 +257,7 @@ define the same exported name. A name stays taken after its metric is unregister
 ## Testing
 
 `NewFake(t)` remembers what was recorded. It has no namespace and no default labels, and its
-`Handler()` and `Render()` are empty.
+`Handler()` and `Render()` are empty. Shared metrics work on it without settings and without Redis.
 
 ```go
 func handleJob(m *metrics.Metrics) {

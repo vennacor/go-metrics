@@ -29,6 +29,27 @@ jobs:
       - run: go mod tidy -diff
       - run: go test -race ./...
 
+  redis:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['redis:6-alpine', 'redis:7-alpine', 'redis:8-alpine', 'valkey/valkey:8-alpine']
+        go: ['1.26.x', stable]
+    name: ${{ matrix.image }}, Go ${{ matrix.go }}
+    services:
+      redis:
+        image: ${{ matrix.image }}
+        ports: ['6379:6379']
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+      - run: go test -race ./...
+
   macos:
     runs-on: macos-latest
     steps:
