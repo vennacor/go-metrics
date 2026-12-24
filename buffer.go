@@ -268,7 +268,9 @@ func (b *buffer) settle(group []*heldSeries, outcomes []outcome, report func(str
 			round = 0
 			switch h, o := s.metric, outcomes[i]; o.status {
 			case statusStored:
-				round = b.round
+				if h.limit > 0 {
+					round = b.round
+				}
 			case statusLimit:
 				report(h.full())
 			case statusDiffers:

@@ -107,9 +107,10 @@ To add up with another app, these must be the same in both:
 - the buckets of a histogram
 - the series limit: `MaxSeries`, or `MaxSeriesFor` for one metric
 
-A definition that differs from the stored one is reported, and its values are dropped. So are values
-for new series once a metric has reached its limit. A local and a shared metric cannot have the same
-name.
+If the label names or the buckets differ from the stored ones, that is reported and the values are
+dropped. Other differences are not noticed: the apps then do not add up, or use different limits.
+Values for new series are also reported and dropped once a metric has reached its limit. A local and
+a shared metric cannot have the same name.
 
 Go cannot tell a setting that you leave out from an empty one. So three settings work differently
 from the other libraries:
